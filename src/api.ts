@@ -63,14 +63,16 @@ export const api = {
   tone: (text: string, signal?: AbortSignal) => post<ToneResult>('/ai/tone', { text: text.slice(0, 20_000) }, signal),
   synonyms: (word: string, sentence: string, dialect: string, signal?: AbortSignal) =>
     post<{ senses: SynonymSense[] }>('/ai/synonyms', { word: word.slice(0, 60), sentence: sentence.slice(0, 1200), dialect }, signal),
-  reader: (text: string, reader: string) => post<ReaderReactions>('/ai/agents/reader', { text: text.slice(0, 40_000), reader: reader.slice(0, 300) }),
-  grader: (text: string, rubric: string, level: string) =>
-    post<GraderResult>('/ai/agents/grader', { text: text.slice(0, 60_000), rubric: rubric.slice(0, 20_000), level: level.slice(0, 80) }),
-  claims: (text: string) => post<{ claims: ClaimToCite[] }>('/ai/agents/claims', { text: text.slice(0, 40_000) }),
-  detect: (text: string) => post<AiDetectResult>('/ai/agents/detect', { text: text.slice(0, 60_000) }),
-  plagiarism: (body: { text: string; docId?: string; includeDocs: boolean; web: boolean; sources: { title?: string; text?: string; url?: string }[] }) =>
-    post<PlagiarismResult>('/plagiarism', body),
-  citationLookup: (input: string) => post<{ meta: CitationMeta; formatted: FormattedCitation[] }>('/citation/lookup', { input }),
+  // The agents take a signal so closing a panel (or running it again) also stops the model call on the server.
+  reader: (text: string, reader: string, signal?: AbortSignal) =>
+    post<ReaderReactions>('/ai/agents/reader', { text: text.slice(0, 40_000), reader: reader.slice(0, 300) }, signal),
+  grader: (text: string, rubric: string, level: string, signal?: AbortSignal) =>
+    post<GraderResult>('/ai/agents/grader', { text: text.slice(0, 60_000), rubric: rubric.slice(0, 20_000), level: level.slice(0, 80) }, signal),
+  claims: (text: string, signal?: AbortSignal) => post<{ claims: ClaimToCite[] }>('/ai/agents/claims', { text: text.slice(0, 40_000) }, signal),
+  detect: (text: string, signal?: AbortSignal) => post<AiDetectResult>('/ai/agents/detect', { text: text.slice(0, 60_000) }, signal),
+  plagiarism: (body: { text: string; docId?: string; includeDocs: boolean; web: boolean; sources: { title?: string; text?: string; url?: string }[] }, signal?: AbortSignal) =>
+    post<PlagiarismResult>('/plagiarism', body, signal),
+  citationLookup: (input: string, signal?: AbortSignal) => post<{ meta: CitationMeta; formatted: FormattedCitation[] }>('/citation/lookup', { input }, signal),
   citationFormat: (meta: CitationMeta) => post<{ formatted: FormattedCitation[] }>('/citation/format', meta),
   citationSearch: (query: string) => post<{ configured: boolean; hits: { title: string; url: string; snippet: string }[] }>('/citation/search', { query }),
   accepted: (category: string, n = 1) => post<void>('/stats/accepted', { category, n }).catch(() => undefined),

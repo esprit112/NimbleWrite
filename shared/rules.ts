@@ -143,6 +143,20 @@ let wordyRe: RegExp | null = null;
 let redundantRe: RegExp | null = null;
 const lookup = (list: [string, string][], m: string) => list.find(([p]) => p === m.toLowerCase())?.[1];
 
+// Compiled style-guide patterns. The rules run on every paragraph after each edit, so building a RegExp per rule per
+// paragraph each time added up with a long style guide. Bounded so edited-away rules don't pile up.
+const styleReCache = new Map<string, RegExp>();
+function styleRuleRe(find: string, caseSensitive: boolean): RegExp {
+  const key = `${caseSensitive ? 1 : 0}${find}`;
+  let re = styleReCache.get(key);
+  if (!re) {
+    re = new RegExp(`(?<![\\w])${escapeRe(find)}(?![\\w])`, caseSensitive ? 'g' : 'gi');
+    if (styleReCache.size >= 1000) styleReCache.clear();
+    styleReCache.set(key, re);
+  }
+  return re;
+}
+
 export interface RuleOptions {
   dialect: Dialect;
   styleRules: StyleRule[];
@@ -192,7 +206,8 @@ export function runLocalRules(text: string, opts: RuleOptions): Issue[] {
       push(first[1].length, first[2], first[2][0].toUpperCase() + first[2].slice(1), 'capitalization', 'Capitalise the first word', 'Start a sentence with a capital letter.');
     }
     for (const m of text.matchAll(/([.!?]["”’)]?\s+)([a-z][a-z]*)(?=[\s,;:!?]|$)/g)) {
-      const before = text.slice(0, m.index! + m[1].length);
+      // Only the end of the text before the word matters to the checks below, so don't copy the whole prefix.
+      const before = text.slice(Math.max(0, m.index! - 40), m.index! + m[1].length);
       if (ABBREV_BEFORE.test(before) || /\.\.\.\s*$|…\s*$/.test(before) || /\b[a-z]\.\s*$/i.test(before.slice(-4))) continue;
       if (m[2] === 'i' || knownMistake(m[2])) continue;
       push(m.index! + m[1].length, m[2], m[2][0].toUpperCase() + m[2].slice(1), 'capitalization', 'Capitalise the first word', 'Start a sentence with a capital letter.');
@@ -220,7 +235,7 @@ export function runLocalRules(text: string, opts: RuleOptions): Issue[] {
   for (const rule of opts.styleRules) {
     const find = rule.find.trim();
     if (!find) continue;
-    const re = new RegExp(`(?<![\\w])${escapeRe(find)}(?![\\w])`, rule.caseSensitive ? 'g' : 'gi');
+    const re = styleRuleRe(find, !!rule.caseSensitive);
     for (const m of text.matchAll(re)) {
       if (rule.replace && m[0] === rule.replace) continue;
       const replacement = rule.replace ? (rule.caseSensitive ? rule.replace : matchCase(m[0], rule.replace)) : null;

@@ -31,31 +31,61 @@ export function PanelShell({ icon, title, subtitle, children, footer }: { icon: 
   );
 }
 
+type SelectionInfo = { hasSelection: boolean; selectionWords: number; paragraphWords: number; docWords: number };
+
 /** Live info about the editor selection so panels can show what they will work on. */
-export function useSelectionInfo(editor: Editor): { hasSelection: boolean; selectionWords: number; paragraphWords: number; docWords: number } {
-  const read = useCallback(() => {
-    const sel = getTarget(editor, 'selection');
-    const para = getTarget(editor, 'paragraph');
-    const doc = getTarget(editor, 'document');
+export function useSelectionInfo(editor: Editor): SelectionInfo {
+  // Counting the whole document's words means extracting all of its text, which is too slow to do on every cursor
+  // move and keystroke in a long document. The selection and paragraph counts stay instant; the document count is
+  // kept per document version and, while typing, refreshed once the writer pauses.
+  const docCount = useRef<{ doc: unknown; words: number } | null>(null);
+  const docWords = useCallback(() => {
+    const doc = editor.state.doc;
+    if (docCount.current?.doc !== doc) docCount.current = { doc, words: countWords(getTarget(editor, 'document').text) };
+    return docCount.current.words;
+  }, [editor]);
+  // Reads only the selection and its paragraph (getTarget would fall back to the whole document's text).
+  const read = useCallback((words: number): SelectionInfo => {
+    const { state } = editor;
+    const { from, to, empty, $from } = state.selection;
+    const para = $from.parent.isTextblock && $from.parent.textContent.trim() ? state.doc.textBetween($from.start(), $from.end(), '\n\n', '\n') : '';
     return {
-      hasSelection: sel.kind === 'selection',
-      selectionWords: sel.kind === 'selection' ? countWords(sel.text) : 0,
-      paragraphWords: para.kind === 'paragraph' ? countWords(para.text) : 0,
-      docWords: countWords(doc.text),
+      hasSelection: !empty,
+      selectionWords: empty ? 0 : countWords(state.doc.textBetween(from, to, '\n\n', '\n')),
+      paragraphWords: para ? countWords(para) : 0,
+      docWords: words,
     };
   }, [editor]);
-  const [info, setInfo] = useState(read);
+  const [info, setInfo] = useState(() => read(docWords()));
   useEffect(() => {
-    const update = () => setInfo(read());
-    editor.on('selectionUpdate', update);
-    editor.on('update', update);
-    return () => {
-      editor.off('selectionUpdate', update);
-      editor.off('update', update);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onSelection = () => setInfo((prev) => {
+      const next = read(prev.docWords);
+      return sameInfo(prev, next) ? prev : next;
+    });
+    const onUpdate = () => {
+      onSelection();
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (editor.isDestroyed) return;
+        const words = docWords();
+        setInfo((prev) => (prev.docWords === words ? prev : { ...prev, docWords: words }));
+      }, 300);
     };
-  }, [editor, read]);
+    editor.on('selectionUpdate', onSelection);
+    editor.on('update', onUpdate);
+    return () => {
+      if (timer) clearTimeout(timer);
+      editor.off('selectionUpdate', onSelection);
+      editor.off('update', onUpdate);
+    };
+  }, [editor, read, docWords]);
   return info;
 }
+
+const sameInfo = (a: SelectionInfo, b: SelectionInfo) =>
+  a.hasSelection === b.hasSelection && a.selectionWords === b.selectionWords && a.paragraphWords === b.paragraphWords && a.docWords === b.docWords;
 
 export type TargetChoice = TargetKind | 'new';
 
@@ -216,20 +246,34 @@ export function ResultCard({ editor, writer, mode }: { editor: Editor; writer: R
   );
 }
 
+/**
+ * Runs one request at a time for a panel. Starting another, or closing the panel, cancels the one before, so an
+ * older, slower answer can never replace a newer one, and the server stops the model call nobody is waiting for.
+ */
 export function useAsync<T>() {
   const [state, setState] = useState<{ data: T | null; loading: boolean; error: string | null }>({ data: null, loading: false, error: null });
-  const run = useCallback(async (fn: () => Promise<T>) => {
+  const abortRef = useRef<AbortController | null>(null);
+  const run = useCallback(async (fn: (signal: AbortSignal) => Promise<T>) => {
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
-      const data = await fn();
+      const data = await fn(ac.signal);
+      if (ac.signal.aborted) return null;
       setState({ data, loading: false, error: null });
       return data;
     } catch (e) {
+      if (ac.signal.aborted) return null;
       setState((s) => ({ ...s, loading: false, error: (e as Error).message }));
       return null;
+    } finally {
+      if (abortRef.current === ac) abortRef.current = null;
     }
   }, []);
-  return { ...state, run, setData: (data: T | null) => setState((s) => ({ ...s, data })) };
+  useEffect(() => () => abortRef.current?.abort(), []);
+  const setData = useCallback((data: T | null) => setState((s) => ({ ...s, data })), []);
+  return { ...state, run, setData };
 }
 
 export function ErrorNote({ message }: { message: string | null }) {

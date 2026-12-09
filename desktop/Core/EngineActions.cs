@@ -451,6 +451,17 @@ public sealed partial class Engine
             {
                 onUpdate(new AiUpdate(seq, "", true, e.Message, scope));
             }
+            finally
+            {
+                // A linked source stays registered on the app-lifetime token until it is disposed, so without this
+                // every rewrite left one registration behind for as long as the app ran. Dispose on the engine
+                // thread, where aiCts is cancelled, so a Cancel() can never meet a disposed source.
+                Post(() =>
+                {
+                    if (aiCts == cts) aiCts = null;
+                    cts.Dispose();
+                });
+            }
         }, cts.Token);
     }
 

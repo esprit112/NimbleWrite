@@ -2,13 +2,13 @@
 // Word lists follow Wikipedia's "Signs of AI writing" (via the MIT-licensed humanizer guide).
 import { sentences, words } from '../shared/text';
 
-const AI_WORDS = [
+const AI_WORDS = new Set([
   'delve', 'delves', 'delving', 'tapestry', 'testament', 'pivotal', 'crucial', 'underscore', 'underscores', 'underscoring', 'showcase',
   'showcases', 'showcasing', 'vibrant', 'intricate', 'intricacies', 'interplay', 'landscape', 'foster', 'fosters', 'fostering', 'garner',
   'enhance', 'enhances', 'enhancing', 'seamless', 'seamlessly', 'realm', 'multifaceted', 'nuanced', 'holistic', 'paramount', 'leverage',
   'leveraging', 'robust', 'streamline', 'unwavering', 'meticulous', 'meticulously', 'noteworthy', 'commendable', 'elevate', 'embark',
   'navigate', 'navigating', 'resonate', 'resonates', 'boasts', 'nestled', 'transformative', 'groundbreaking', 'invaluable', 'endeavor', 'endeavour',
-];
+]);
 const AI_PHRASES = [
   /it is (?:important|worth|crucial) to note/i, /in today's (?:fast-paced|digital|ever-changing)/i, /plays? a (?:crucial|pivotal|vital|key) role/i,
   /not only\b[^.]{0,80}\bbut also/i, /in conclusion/i, /serves as a/i, /stands as a/i, /a testament to/i, /ever-evolving/i,
@@ -48,7 +48,7 @@ export function heuristicSignals(text: string): Signals {
   }
 
   const lower = ws.map((w) => w.toLowerCase());
-  const vocabHits = lower.filter((w) => AI_WORDS.includes(w));
+  const vocabHits = lower.filter((w) => AI_WORDS.has(w));
   const phraseHits = AI_PHRASES.filter((re) => re.test(text)).length;
   const per100 = ((vocabHits.length + phraseHits * 1.5) / ws.length) * 100;
   const vocab = per100 === 0 ? 20 : per100 < 1 ? 55 : per100 < 2.5 ? 75 : 92;

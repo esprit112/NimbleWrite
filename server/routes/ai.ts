@@ -150,6 +150,7 @@ aiRouter.post('/tone', async (req, res) => {
       temperature: 0,
       maxTokens: 300,
       timeoutMs: 45_000,
+      signal: abortOnClose(res).signal,
       messages: [{ role: 'system', content: toneSystemPrompt() }, { role: 'user', content: text.slice(0, 8000) }],
     },
     (v) => {
@@ -201,6 +202,7 @@ aiRouter.post('/synonyms', async (req, res) => {
       temperature: 0.2,
       maxTokens: 350,
       timeoutMs: 30_000,
+      signal: abortOnClose(res).signal,
       messages: [{ role: 'system', content: synonymsSystemPrompt(d) }, { role: 'user', content: `Word: "${word}"\nSentence: "${sentence}"` }],
     },
     (v) => {
@@ -283,6 +285,7 @@ aiRouter.post('/agents/reader', async (req, res) => {
       temperature: 0.4,
       maxTokens: 1400,
       timeoutMs: 120_000,
+      signal: abortOnClose(res).signal,
       messages: [{ role: 'system', content: readerReactionsPrompt(reader) }, { role: 'user', content: text.slice(0, 30_000) }],
     },
     (v) => {
@@ -312,6 +315,7 @@ aiRouter.post('/agents/grader', async (req, res) => {
       temperature: 0.2,
       maxTokens: 1800,
       timeoutMs: 150_000,
+      signal: abortOnClose(res).signal,
       messages: [
         { role: 'system', content: graderPrompt(level) },
         { role: 'user', content: `Assignment / rubric:\n${rubric.trim() || 'None provided.'}\n\nSubmission:\n"""\n${text.slice(0, 50_000)}\n"""` },
@@ -344,6 +348,7 @@ aiRouter.post('/agents/claims', async (req, res) => {
       temperature: 0.1,
       maxTokens: 1400,
       timeoutMs: 120_000,
+      signal: abortOnClose(res).signal,
       messages: [{ role: 'system', content: claimsPrompt() }, { role: 'user', content: text.slice(0, 30_000) }],
     },
     (v) => {
@@ -393,6 +398,7 @@ aiRouter.post('/agents/detect', async (req, res) => {
         temperature: 0,
         maxTokens: 300 + limited.length * 140,
         timeoutMs: 90_000,
+        signal: abortOnClose(res).signal,
         messages: [{ role: 'system', content: aiDetectPrompt() }, { role: 'user', content: JSON.stringify({ passages: limited }) }],
       },
       (v) => {

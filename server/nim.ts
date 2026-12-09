@@ -87,6 +87,8 @@ async function request(o: ChatOptions, stream: boolean): Promise<{ res: Response
   }
   const release = await gate.acquire();
   try {
+    // Cancelled while waiting for a free slot: give the slot straight back instead of starting a request.
+    if (o.signal?.aborted) throw new NimError('Request cancelled', 499);
     for (let attempt = 0; ; attempt++) {
       const signals = [AbortSignal.timeout(o.timeoutMs ?? 90_000)];
       if (o.signal) signals.push(o.signal);
@@ -161,20 +163,28 @@ export async function chatJson<T>(o: ChatOptions, validate: (v: unknown) => T | 
   return { data: v2, ms: first.ms + second.ms };
 }
 
-/** Visible text so far: hides <think> blocks and holds back a partially streamed "<think" tag. */
-function visibleText(full: string, final: boolean): string {
-  let s = full.replace(/<think>[\s\S]*?<\/think>/gi, '');
-  const open = s.search(/<think>/i);
-  if (open >= 0) s = s.slice(0, open);
+/**
+ * Visible text so far: hides <think> blocks and holds back a partially streamed "<think" tag.
+ * Runs on every streamed token, so it avoids copying the whole reply: the regexes only run when a "<think" tag is
+ * there, and the held-back check lowercases just the last few characters.
+ */
+export function visibleText(full: string, final: boolean): string {
+  let s = full;
+  if (/<think/i.test(s)) {
+    s = s.replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const open = s.search(/<think>/i);
+    if (open >= 0) s = s.slice(0, open);
+  }
   if (!final) {
-    for (let k = 6; k >= 1; k--) {
-      if (s.toLowerCase().endsWith('<think>'.slice(0, k))) {
+    const tail = s.slice(-6).toLowerCase();
+    for (let k = Math.min(6, tail.length); k >= 1; k--) {
+      if (tail.endsWith('<think>'.slice(0, k))) {
         s = s.slice(0, -k);
         break;
       }
     }
   }
-  return s.replace(/^\s+/, '');
+  return s.trimStart();
 }
 
 export async function chatStream(o: ChatOptions, onDelta: (text: string) => void): Promise<{ text: string; ms: number }> {

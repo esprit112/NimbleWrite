@@ -22,19 +22,29 @@ function tokenize(text: string): Token[] {
   return out;
 }
 
-function shingleSet(text: string): Set<string> {
-  const t = tokenize(text);
-  const s = new Set<string>();
-  for (let i = 0; i + K <= t.length; i++) s.add(t.slice(i, i + K).map((x) => x.w).join(' '));
-  return s;
+/** The K-word shingle starting at each token (one fewer than K at the end, so index i = shingle at token i). */
+function shingleKeys(t: Token[]): string[] {
+  const keys: string[] = [];
+  for (let i = 0; i + K <= t.length; i++) {
+    let key = t[i].w;
+    for (let j = 1; j < K; j++) key += ` ${t[i + j].w}`;
+    keys.push(key);
+  }
+  return keys;
 }
 
-/** Character ranges of `text` covered by shingles that also occur in the source. */
-function matchedRanges(tokens: Token[], source: Set<string>): Array<[number, number]> {
+function shingleSet(text: string): Set<string> {
+  return new Set(shingleKeys(tokenize(text)));
+}
+
+/**
+ * Character ranges of `text` covered by shingles that also occur in the source. `keys` are the text's own shingles,
+ * worked out once per check rather than once per source.
+ */
+function matchedRanges(tokens: Token[], keys: string[], source: Set<string>): Array<[number, number]> {
   const ranges: Array<[number, number]> = [];
-  for (let i = 0; i + K <= tokens.length; i++) {
-    const key = tokens.slice(i, i + K).map((x) => x.w).join(' ');
-    if (!source.has(key)) continue;
+  for (let i = 0; i < keys.length; i++) {
+    if (!source.has(keys[i])) continue;
     const start = tokens[i].start;
     const end = tokens[i + K - 1].end;
     const last = ranges[ranges.length - 1];
@@ -44,9 +54,25 @@ function matchedRanges(tokens: Token[], source: Set<string>): Array<[number, num
   return ranges;
 }
 
+/**
+ * Share of tokens that sit inside one of the ranges. Linear after a sort: ranges always start and end on token
+ * boundaries, so merging overlapping ones can't make a token count that wasn't inside a single range before.
+ */
 function coverage(tokens: Token[], ranges: Array<[number, number]>): number {
-  if (!tokens.length) return 0;
-  const covered = tokens.filter((t) => ranges.some(([a, b]) => t.start >= a && t.end <= b)).length;
+  if (!tokens.length || !ranges.length) return 0;
+  const merged: Array<[number, number]> = [];
+  for (const [a, b] of [...ranges].sort((x, y) => x[0] - y[0])) {
+    const last = merged[merged.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  }
+  let covered = 0;
+  let r = 0;
+  for (const t of tokens) {
+    while (r < merged.length && merged[r][1] < t.end) r++;
+    if (r === merged.length) break;
+    if (t.start >= merged[r][0]) covered++;
+  }
   return covered / tokens.length;
 }
 
@@ -82,36 +108,46 @@ export async function checkPlagiarism(input: PlagiarismInput): Promise<Plagiaris
   }
 
   const errors: string[] = [];
-  for (const s of input.sources.slice(0, 10)) {
-    if (s.text?.trim()) candidates.push({ title: s.title || 'Pasted source', kind: 'pasted', text: s.text });
-    else if (s.url && isHttpUrl(s.url)) {
+  // Linked sources are fetched at the same time, then added in the order they were given.
+  const given = await Promise.all(
+    input.sources.slice(0, 10).map(async (s) => {
+      if (s.text?.trim()) return { title: s.title || 'Pasted source', kind: 'pasted' as const, text: s.text };
+      if (!s.url || !isHttpUrl(s.url)) return null;
       try {
         const page = await fetchPage(s.url);
-        candidates.push({ title: s.title || page.title || s.url, url: page.url, kind: 'pasted', text: page.text });
+        return { title: s.title || page.title || s.url, url: page.url, kind: 'pasted' as const, text: page.text };
       } catch (e) {
         errors.push(`${s.url}: ${(e as Error).message}`);
+        return null;
       }
-    }
-  }
+    }),
+  );
+  for (const c of given) if (c) candidates.push(c);
 
   let webSearchState: PlagiarismResult['webSearch'] = 'skipped';
   if (input.web) {
     if (!config.braveKey) webSearchState = 'not_configured';
     else {
       try {
-        const seen = new Set<string>();
+        // Searches run one after another (search APIs rate-limit), then every page found is fetched at once.
+        const seen = new Map<string, { title: string; url: string; snippet: string }>();
         for (const q of distinctiveSentences(input.text, 3)) {
           for (const hit of await webSearch(`"${q}"`, 4)) {
             if (seen.has(hit.url) || seen.size >= 6) continue;
-            seen.add(hit.url);
-            try {
-              const page = await fetchPage(hit.url, 8000);
-              candidates.push({ title: hit.title || page.title, url: page.url, kind: 'web', text: page.text });
-            } catch {
-              candidates.push({ title: hit.title, url: hit.url, kind: 'web', text: hit.snippet });
-            }
+            seen.set(hit.url, hit);
           }
         }
+        const pages = await Promise.all(
+          [...seen.values()].map(async (hit) => {
+            try {
+              const page = await fetchPage(hit.url, 8000);
+              return { title: hit.title || page.title, url: page.url, kind: 'web' as const, text: page.text };
+            } catch {
+              return { title: hit.title, url: hit.url, kind: 'web' as const, text: hit.snippet };
+            }
+          }),
+        );
+        candidates.push(...pages);
         webSearchState = 'used';
       } catch (e) {
         webSearchState = 'failed';
@@ -122,8 +158,9 @@ export async function checkPlagiarism(input: PlagiarismInput): Promise<Plagiaris
 
   const results: PlagiarismSource[] = [];
   const allRanges: Array<[number, number]> = [];
+  const keys = shingleKeys(tokens);
   for (const c of candidates) {
-    const ranges = matchedRanges(tokens, shingleSet(c.text));
+    const ranges = matchedRanges(tokens, keys, shingleSet(c.text));
     if (!ranges.length) continue;
     allRanges.push(...ranges);
     results.push({

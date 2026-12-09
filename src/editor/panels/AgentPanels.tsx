@@ -165,7 +165,7 @@ export function ReaderPanel({ ctx }: { ctx: PanelContext }) {
   const run = () => {
     const text = getTarget(ctx.editor, 'document').text;
     if (text.trim().split(/\s+/).length < 15) return toast('Write a bit more first (at least a few sentences).');
-    void state.run(() => api.reader(text, custom.trim() || reader));
+    void state.run((signal) => api.reader(text, custom.trim() || reader, signal));
   };
   const r = state.data;
   return (
@@ -233,7 +233,7 @@ export function GraderPanel({ ctx }: { ctx: PanelContext }) {
   const run = () => {
     const text = getTarget(ctx.editor, 'document').text;
     if (text.trim().split(/\s+/).length < 30) return toast('The AI Grader needs at least a paragraph or two.');
-    void state.run(() => api.grader(text, rubric, level));
+    void state.run((signal) => api.grader(text, rubric, level, signal));
   };
   const upload = async (f: File) => {
     try {
@@ -310,7 +310,7 @@ export function CitationsPanel({ ctx, searchConfigured, packaged = false }: { ct
     if (!value.trim()) return;
     setInput(value);
     setTab('cite');
-    void lookup.run(() => api.citationLookup(value.trim()));
+    void lookup.run((signal) => api.citationLookup(value.trim(), signal));
   };
   const reformat = async (m: CitationMeta) => {
     setMeta(m);
@@ -406,7 +406,7 @@ export function CitationsPanel({ ctx, searchConfigured, packaged = false }: { ct
         </>
       ) : (
         <>
-          <Button variant="primary" className="w-full" loading={claims.loading} onClick={() => void claims.run(() => api.claims(getTarget(ctx.editor, 'document').text))}>
+          <Button variant="primary" className="w-full" loading={claims.loading} onClick={() => void claims.run((signal) => api.claims(getTarget(ctx.editor, 'document').text, signal))}>
             <Search className="size-4" /> Find claims that need sources
           </Button>
           {!searchConfigured && (
@@ -452,7 +452,7 @@ export function DetectorPanel({ ctx, onHumanize }: { ctx: PanelContext; onHumani
   const color = (n: number) => (n >= 60 ? '#e5484d' : n >= 35 ? '#d97706' : '#18a058');
   return (
     <PanelShell icon={<ScanSearch className="size-4" />} title="AI Detector" subtitle="Estimate how much of your text reads as AI-generated, combining an NVIDIA NIM model's judgement with writing statistics.">
-      <Button variant="primary" className="w-full" loading={state.loading} onClick={() => void state.run(() => api.detect(getTarget(ctx.editor, 'document').text))}>
+      <Button variant="primary" className="w-full" loading={state.loading} onClick={() => void state.run((signal) => api.detect(getTarget(ctx.editor, 'document').text, signal))}>
         <ScanSearch className="size-4" /> Check for AI text
       </Button>
       <ErrorNote message={state.error} />
@@ -501,7 +501,7 @@ export function PlagiarismPanel({ ctx, searchConfigured, packaged = false }: { c
       ...(pasted.trim() ? [{ title: 'Pasted source', text: pasted }] : []),
       ...urls.split(/\s+/).filter((u) => /^https?:\/\//i.test(u)).slice(0, 8).map((url) => ({ url })),
     ];
-    void state.run(() => api.plagiarism({ text, docId: ctx.docId, includeDocs, web, sources }));
+    void state.run((signal) => api.plagiarism({ text, docId: ctx.docId, includeDocs, web, sources }, signal));
   };
   const r = state.data;
   const color = (n: number) => (n >= 30 ? '#e5484d' : n >= 10 ? '#d97706' : '#18a058');

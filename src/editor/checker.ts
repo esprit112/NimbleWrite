@@ -44,6 +44,8 @@ export class Checker {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
   private lastError = '';
+  /** Cancels the checks still running when the editor closes, so they stop costing NVIDIA calls nobody will see. */
+  private readonly abort = new AbortController();
 
   constructor(
     private editor: Editor,
@@ -54,6 +56,8 @@ export class Checker {
   destroy(): void {
     this.destroyed = true;
     for (const t of [this.timer, this.publishTimer, this.retryTimer]) if (t) clearTimeout(t);
+    this.queue = [];
+    this.abort.abort();
   }
 
   /** Fingerprint of everything that changes what the model would say. */
@@ -125,12 +129,13 @@ export class Checker {
       this.active++;
       const categories = (Object.keys(c.categories) as Category[]).filter((k) => c.categories[k]);
       api
-        .check(batch.map((b) => ({ id: b.key, text: b.text })), { dialect: c.dialect, goals: c.goals, dictionary: c.dictionary, categories, model: c.model, instructions: c.instructions })
+        .check(batch.map((b) => ({ id: b.key, text: b.text })), { dialect: c.dialect, goals: c.goals, dictionary: c.dictionary, categories, model: c.model, instructions: c.instructions }, this.abort.signal)
         .then((res) => {
           for (const r of res.results) this.store(`${fp}:${r.id}`, r.issues);
           this.lastError = '';
         })
         .catch((err: Error) => {
+          if (this.destroyed) return;
           this.lastError = err.message;
           if (this.retryTimer) clearTimeout(this.retryTimer);
           this.retryTimer = setTimeout(() => this.schedule(0), 12_000);

@@ -91,9 +91,24 @@ export function plainTextToHtml(text: string): string {
 const docs = new Map<string, Doc>();
 let loaded = false;
 
+// A document's list snippet, kept per stored Doc object. Docs are replaced, never changed in place, so an entry is
+// right for as long as its Doc is the stored one, and is dropped with it. Without this, every refresh of the
+// documents list ran a regex over the full text of every document.
+const snippets = new WeakMap<Doc, string>();
+
+function snippetOf(d: Doc): string {
+  let s = snippets.get(d);
+  if (s === undefined) {
+    // Only the start is shown, so only the start is cleaned (long enough to fill 180 characters after collapsing).
+    s = d.text.slice(0, 4000).replace(/\s+/g, ' ').trim().slice(0, 180);
+    snippets.set(d, s);
+  }
+  return s;
+}
+
 export function summarize(d: Doc): DocSummary {
   return {
-    id: d.id, title: d.title, snippet: d.text.replace(/\s+/g, ' ').trim().slice(0, 180), wordCount: d.wordCount,
+    id: d.id, title: d.title, snippet: snippetOf(d), wordCount: d.wordCount,
     score: d.score, createdAt: d.createdAt, updatedAt: d.updatedAt, deletedAt: d.deletedAt,
   };
 }
@@ -103,12 +118,15 @@ const safeId = (id: string) => /^[a-zA-Z0-9-]{6,64}$/.test(id);
 export async function loadStore(): Promise<void> {
   if (loaded) return;
   await fs.mkdir(DOCS_DIR, { recursive: true });
-  for (const name of await fs.readdir(DOCS_DIR)) {
-    if (!name.endsWith('.json')) continue;
-    const d = await readJson<Doc>(path.join(DOCS_DIR, name));
-    // `html ||`: a document saved from plain text alone (the companion's "Open in NimbleWrite") had no HTML and
-    // opened blank. Its text was kept, so show that.
-    if (d?.id) docs.set(d.id, { ...d, html: d.html || plainTextToHtml(d.text ?? ''), goals: { ...DEFAULT_GOALS, ...d.goals }, dismissed: d.dismissed ?? [] });
+  // Read the files in parallel (in small groups, so a large library can't run out of file handles).
+  const names = (await fs.readdir(DOCS_DIR)).filter((n) => n.endsWith('.json'));
+  for (let i = 0; i < names.length; i += 32) {
+    const batch = await Promise.all(names.slice(i, i + 32).map((name) => readJson<Doc>(path.join(DOCS_DIR, name))));
+    for (const d of batch) {
+      // `html ||`: a document saved from plain text alone (the companion's "Open in NimbleWrite") had no HTML and
+      // opened blank. Its text was kept, so show that.
+      if (d?.id) docs.set(d.id, { ...d, html: d.html || plainTextToHtml(d.text ?? ''), goals: { ...DEFAULT_GOALS, ...d.goals }, dismissed: d.dismissed ?? [] });
+    }
   }
   loaded = true;
   if (docs.size === 0) await createDoc(WELCOME);
