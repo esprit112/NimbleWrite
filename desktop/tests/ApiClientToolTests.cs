@@ -46,6 +46,18 @@ public class ApiClientToolTests
 
     static readonly CancellationToken None = CancellationToken.None;
 
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public async Task WriteSaysWhenTheResultWasCutOff(string flag, bool cutOff)
+    {
+        var (api, server) = Make($"event: delta\ndata: {{\"t\":\"Half\"}}\n\nevent: done\ndata: {{\"truncated\":{flag}}}\n\n");
+        server.ContentType = "text/event-stream";
+        bool told = false;
+        Assert.Equal("Half", await api.WriteAsync(new WriteRequest("improve", "Some text"), _ => { }, None, () => told = true));
+        Assert.Equal(cutOff, told);
+    }
+
     [Fact]
     public async Task WriteSendsOnlyTheFieldsATaskUses()
     {

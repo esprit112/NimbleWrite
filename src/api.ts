@@ -80,7 +80,7 @@ export const api = {
 };
 
 /** POST /api/ai/write and read the server-sent event stream. Resolves with the full text. */
-export async function streamWrite(body: WriteRequest, onDelta: (chunk: string) => void, signal?: AbortSignal): Promise<{ text: string; model: string; ms: number }> {
+export async function streamWrite(body: WriteRequest, onDelta: (chunk: string) => void, signal?: AbortSignal): Promise<{ text: string; model: string; ms: number; truncated: boolean }> {
   const res = await fetch('/api/ai/write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
   if (!res.ok || !res.body) {
     const err = (await res.json().catch(() => ({}))) as { error?: string };
@@ -92,6 +92,7 @@ export async function streamWrite(body: WriteRequest, onDelta: (chunk: string) =
   let text = '';
   let model = '';
   let ms = 0;
+  let truncated = false;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -103,14 +104,17 @@ export async function streamWrite(body: WriteRequest, onDelta: (chunk: string) =
       const event = /^event: (.+)$/m.exec(block)?.[1];
       const dataLine = /^data: (.*)$/m.exec(block)?.[1];
       if (!event || dataLine === undefined) continue;
-      const data = JSON.parse(dataLine) as { t?: string; model?: string; ms?: number; message?: string };
+      const data = JSON.parse(dataLine) as { t?: string; model?: string; ms?: number; message?: string; truncated?: boolean };
       if (event === 'delta' && data.t) {
         text += data.t;
         onDelta(data.t);
       } else if (event === 'meta' && data.model) model = data.model;
-      else if (event === 'done') ms = data.ms ?? 0;
+      else if (event === 'done') {
+        ms = data.ms ?? 0;
+        truncated = !!data.truncated;
+      }
       else if (event === 'error') throw new ApiError(data.message ?? 'The model failed to respond', 502);
     }
   }
-  return { text, model, ms };
+  return { text, model, ms, truncated };
 }

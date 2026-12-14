@@ -362,10 +362,11 @@ public sealed partial class Engine : IDisposable
             why = "not a text field";
             return null;
         }
-        bool editable = vp != null ? vp.CurrentIsReadOnly == 0 : tp!.DocumentRange.GetAttributeValue(UiaIds.IsReadOnlyAttribute) is bool ro && !ro;
-        if (!editable)
+        string? refusal = EditableField.Refusal(el.CurrentControlType, vp == null ? null : vp.CurrentIsReadOnly != 0, tp != null,
+            () => tp!.DocumentRange.GetAttributeValue(UiaIds.IsReadOnlyAttribute) is bool ro && !ro);
+        if (refusal != null)
         {
-            why = "read-only";
+            why = refusal;
             return null;
         }
         string kind = $"{UiaIds.ControlName(el.CurrentControlType)}/{el.CurrentFrameworkId}/{(tp != null ? "TextPattern" : "ValuePattern")}";

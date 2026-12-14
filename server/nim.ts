@@ -187,11 +187,12 @@ export function visibleText(full: string, final: boolean): string {
   return s.trimStart();
 }
 
-export async function chatStream(o: ChatOptions, onDelta: (text: string) => void): Promise<{ text: string; ms: number }> {
+export async function chatStream(o: ChatOptions, onDelta: (text: string) => void): Promise<{ text: string; ms: number; finish?: string }> {
   const t0 = Date.now();
   const { res, release } = await request(o, true);
   let full = '';
   let emitted = 0;
+  let finish: string | undefined;
   const emit = (final: boolean) => {
     const vis = visibleText(full, final);
     if (vis.length > emitted) {
@@ -216,8 +217,10 @@ export async function chatStream(o: ChatOptions, onDelta: (text: string) => void
         const payload = line.slice(5).trim();
         if (!payload || payload === '[DONE]') continue;
         try {
-          const json = JSON.parse(payload) as { choices?: { delta?: { content?: string } }[] };
-          const delta = json.choices?.[0]?.delta?.content;
+          const json = JSON.parse(payload) as { choices?: { delta?: { content?: string }; finish_reason?: string | null }[] };
+          const choice = json.choices?.[0];
+          if (choice?.finish_reason) finish = choice.finish_reason;
+          const delta = choice?.delta?.content;
           if (typeof delta === 'string' && delta) {
             full += delta;
             emit(false);
@@ -228,7 +231,7 @@ export async function chatStream(o: ChatOptions, onDelta: (text: string) => void
       }
     }
     emit(true);
-    return { text: visibleText(full, true), ms: Date.now() - t0 };
+    return { text: visibleText(full, true), ms: Date.now() - t0, finish };
   } finally {
     release();
   }

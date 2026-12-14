@@ -441,8 +441,9 @@ public sealed partial class Engine
         {
             try
             {
-                string result = await api.WriteAsync(req, t => onUpdate(new AiUpdate(seq, t, false, null, scope)), cts.Token).ConfigureAwait(false);
-                onUpdate(new AiUpdate(seq, TextModel.KeepEdges(scope.Text, result), true, null, scope));
+                bool truncated = false;
+                string result = await api.WriteAsync(req, t => onUpdate(new AiUpdate(seq, t, false, null, scope)), cts.Token, () => truncated = true).ConfigureAwait(false);
+                onUpdate(new AiUpdate(seq, TextModel.KeepEdges(scope.Text, result), true, null, scope, truncated));
             }
             catch (OperationCanceledException)
             {

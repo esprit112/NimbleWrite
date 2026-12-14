@@ -17,6 +17,7 @@ internal sealed class RewriteResult : StackPanel
     readonly Border box;
     readonly TextBlock text;
     readonly StackPanel actions;
+    readonly FrameworkElement applyButton;
     readonly TextBlock applyLabel;
     AiUpdate? ai;
     int seq = -1;
@@ -49,7 +50,8 @@ internal sealed class RewriteResult : StackPanel
         actions = new StackPanel { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
         var apply = UiKit.Button("Replace", Apply, Kind.Primary);
         applyLabel = (TextBlock)apply.Child;
-        actions.Children.Add(UiKit.Spaced(apply));
+        applyButton = UiKit.Spaced(apply);
+        actions.Children.Add(applyButton);
         actions.Children.Add(UiKit.Spaced(UiKit.Button("Copy", Copy)));
         actions.Children.Add(UiKit.Spaced(UiKit.Button("Discard", Discard, Kind.Ghost)));
         Children.Add(actions);
@@ -57,7 +59,11 @@ internal sealed class RewriteResult : StackPanel
 
     public string Status => status.Text;
 
-    public bool CanApply => live && ai is { Done: true, Error: null, Scope: not null } && ai.Text.Trim().Length > 0;
+    /// <summary>A finished result there is something to do with (Copy, and usually Replace).</summary>
+    bool HasResult => live && ai is { Done: true, Error: null, Scope: not null } && ai.Text.Trim().Length > 0;
+
+    /// <summary>A cut-off result can still be inserted after the text, but must never replace it.</summary>
+    public bool CanApply => HasResult && (ai is { Truncated: false } || Inserts(task));
 
     public bool Running => live && ai is not { Done: true };
 
@@ -92,9 +98,12 @@ internal sealed class RewriteResult : StackPanel
         SetStatus(u.Done
             ? insert ? $"From {what}:" : $"{noun} of {what}:"
             : u.Text.Length == 0 ? "Thinking…" : insert ? "Writing…" : $"{doing} {what}…");
+        if (u is { Done: true, Truncated: true })
+            SetStatus("The model ran out of room, so this result is cut off." + (insert ? "" : " Replace is turned off so none of your text is lost.") + " Try a shorter passage.");
         text.Text = u.Text;
         box.Visibility = u.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        actions.Visibility = CanApply ? Visibility.Visible : Visibility.Collapsed;
+        applyButton.Visibility = CanApply ? Visibility.Visible : Visibility.Collapsed;
+        actions.Visibility = HasResult ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Another tool started a rewrite, which stopped this one.</summary>

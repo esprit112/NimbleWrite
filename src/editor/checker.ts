@@ -37,7 +37,8 @@ export class Checker {
   private ruleCache = new Map<string, Issue[]>();
   private rulesFp = '';
   private pending = new Set<string>();
-  private queue: Block[][] = [];
+  /** Batches waiting for a free slot, each with the settings it was queued under. */
+  private queue: { batch: Block[]; fp: string; c: CheckerContext }[] = [];
   private active = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private publishTimer: ReturnType<typeof setTimeout> | null = null;
@@ -95,6 +96,12 @@ export class Checker {
     if (this.destroyed || this.editor.isDestroyed) return;
     const c = this.ctx();
     const fp = this.fp(c);
+    // Batches still waiting under earlier settings are dropped, not sent: their answers would be stale.
+    this.queue = this.queue.filter((q) => {
+      if (q.fp === fp) return true;
+      for (const b of q.batch) this.pending.delete(`${q.fp}:${b.key}`);
+      return false;
+    });
     const seen = new Set<string>();
     const todo = extractBlocks(this.editor.state.doc).filter((b) => {
       const k = `${fp}:${b.key}`;
@@ -110,7 +117,7 @@ export class Checker {
     let size = 0;
     for (const b of todo) {
       if (batch.length && (size + b.text.length > MAX_BATCH_CHARS || batch.length >= MAX_BATCH_PARAS)) {
-        this.queue.push(batch);
+        this.queue.push({ batch, fp, c });
         batch = [];
         size = 0;
       }
@@ -118,14 +125,14 @@ export class Checker {
       size += b.text.length;
       this.pending.add(`${fp}:${b.key}`);
     }
-    if (batch.length) this.queue.push(batch);
+    if (batch.length) this.queue.push({ batch, fp, c });
     this.emit();
-    this.pump(fp, c);
+    this.pump();
   }
 
-  private pump(fp: string, c: CheckerContext): void {
+  private pump(): void {
     while (this.active < MAX_PARALLEL && this.queue.length) {
-      const batch = this.queue.shift()!;
+      const { batch, fp, c } = this.queue.shift()!;
       this.active++;
       const categories = (Object.keys(c.categories) as Category[]).filter((k) => c.categories[k]);
       api
@@ -146,7 +153,7 @@ export class Checker {
           if (!this.destroyed) {
             this.publish();
             this.emit();
-            this.pump(fp, c);
+            this.pump();
           }
         });
     }

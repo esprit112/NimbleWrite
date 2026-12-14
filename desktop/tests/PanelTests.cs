@@ -195,6 +195,25 @@ public sealed class PanelTests
         Assert.False(r.CanApply);
     });
 
+    [Fact]
+    public void ACutOffRewriteCanNeverReplaceTheText() => OnSta(() =>
+    {
+        var host = new FakeHost();
+        var r = new RewriteResult(host);
+        r.Start(new WriteRequest("improve", ""));
+        r.OnUpdate(new AiUpdate(1, "Only the first", true, null, Scope(), Truncated: true));
+        Assert.False(r.CanApply);
+        Assert.Contains("cut off", r.Status);
+        r.Apply();
+        Assert.Null(host.Applied);
+
+        // An inserted result (a summary) only adds text, so it can still be used, with the same warning.
+        r.Start(new WriteRequest("summarize", ""));
+        r.OnUpdate(new AiUpdate(2, "A summary that stops", true, null, Scope(), Truncated: true));
+        Assert.True(r.CanApply);
+        Assert.Contains("cut off", r.Status);
+    });
+
     // ---- the whole panel ----
 
     [Theory]

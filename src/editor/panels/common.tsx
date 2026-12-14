@@ -140,20 +140,22 @@ export interface RunState {
   request: WriteRequest | null;
   model: string;
   ms: number;
+  /** The model ran out of room, so `text` stops early. */
+  truncated: boolean;
 }
 
 /** Runs a streaming write request and keeps the output, original target and errors. */
 export function useWriter() {
-  const [state, setState] = useState<RunState>({ text: '', running: false, error: null, target: null, request: null, model: '', ms: 0 });
+  const [state, setState] = useState<RunState>({ text: '', running: false, error: null, target: null, request: null, model: '', ms: 0, truncated: false });
   const abortRef = useRef<AbortController | null>(null);
   const run = useCallback(async (request: WriteRequest, target: Target | null) => {
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
-    setState({ text: '', running: true, error: null, target, request, model: '', ms: 0 });
+    setState({ text: '', running: true, error: null, target, request, model: '', ms: 0, truncated: false });
     try {
       const r = await streamWrite(request, (chunk) => setState((s) => ({ ...s, text: s.text + chunk })), ac.signal);
-      setState((s) => ({ ...s, running: false, model: r.model, ms: r.ms, text: r.text || s.text }));
+      setState((s) => ({ ...s, running: false, model: r.model, ms: r.ms, truncated: r.truncated, text: r.text || s.text }));
     } catch (e) {
       if ((e as Error).name === 'AbortError') setState((s) => ({ ...s, running: false }));
       else setState((s) => ({ ...s, running: false, error: (e as Error).message }));
@@ -162,7 +164,7 @@ export function useWriter() {
   const stop = useCallback(() => abortRef.current?.abort(), []);
   const reset = useCallback(() => {
     abortRef.current?.abort();
-    setState({ text: '', running: false, error: null, target: null, request: null, model: '', ms: 0 });
+    setState({ text: '', running: false, error: null, target: null, request: null, model: '', ms: 0, truncated: false });
   }, []);
   useEffect(() => () => abortRef.current?.abort(), []);
   return { ...state, run, stop, reset };
@@ -171,9 +173,10 @@ export function useWriter() {
 export function ResultCard({ editor, writer, mode }: { editor: Editor; writer: ReturnType<typeof useWriter>; mode: 'replace' | 'insert' }) {
   const [showDiff, setShowDiff] = useState(true);
   const [copied, setCopied] = useState(false);
-  const { text, running, error, target, request } = writer;
-  // A word diff only makes sense when the output is a revision of the same text (not a translation).
-  const canDiff = mode === 'replace' && !!target?.text && !running && !!text && request?.task !== 'translate';
+  const { text, running, error, target, request, truncated } = writer;
+  // A word diff only makes sense when the output is a revision of the same text (not a translation, and not one that
+  // stopped early, which would show everything after the cut as deleted).
+  const canDiff = mode === 'replace' && !!target?.text && !running && !!text && !truncated && request?.task !== 'translate';
   const diff = useMemo(() => (canDiff && showDiff ? diffWords(target!.text, text.trim()) : null), [canDiff, showDiff, target, text]);
   if (!running && !text && !error) return null;
 
@@ -213,6 +216,11 @@ export function ResultCard({ editor, writer, mode }: { editor: Editor; writer: R
           </label>
         )}
       </div>
+      {truncated && !running && !error && (
+        <p role="alert" className="mx-3.5 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          The model ran out of room, so this result is cut off.{mode === 'replace' && ' Replace is turned off so none of your text is lost.'} Try a shorter passage.
+        </p>
+      )}
       <div className="px-3.5 py-2.5 text-[14.5px] leading-relaxed text-slate-800 dark:text-slate-100">
         {error ? (
           <p className="text-red-600">{error}</p>
@@ -234,7 +242,7 @@ export function ResultCard({ editor, writer, mode }: { editor: Editor; writer: R
           <Button size="sm" variant="secondary" onClick={writer.stop}><Square className="size-3.5" /> Stop</Button>
         ) : (
           <>
-            {!error && mode === 'replace' && target?.text && <Button size="sm" variant="primary" onClick={replace}><Check className="size-4" /> Replace</Button>}
+            {!error && !truncated && mode === 'replace' && target?.text && <Button size="sm" variant="primary" onClick={replace}><Check className="size-4" /> Replace</Button>}
             {!error && <Button size="sm" variant={mode === 'insert' ? 'primary' : 'secondary'} onClick={insert}><ArrowRight className="size-4" /> Insert</Button>}
             {!error && <Button size="sm" variant="ghost" onClick={copy}>{copied ? <ClipboardCheck className="size-4" /> : <Copy className="size-4" />} Copy</Button>}
             {request && <Button size="sm" variant="ghost" onClick={() => writer.run(request, target)}><RotateCcw className="size-4" /> Retry</Button>}

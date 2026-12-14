@@ -101,4 +101,4 @@ public sealed record GeometrySnapshot(Rect Field, IReadOnlyList<Underline> Under
 public sealed record TextScope(int Start, int Length, string Text, string FullText, bool Whole);
 
 /// <summary>Progress of an AI rewrite. <see cref="Seq"/> lets the panel ignore updates from a superseded request.</summary>
-public sealed record AiUpdate(int Seq, string Text, bool Done, string? Error, TextScope? Scope);
+public sealed record AiUpdate(int Seq, string Text, bool Done, string? Error, TextScope? Scope, bool Truncated = false);

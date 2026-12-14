@@ -266,7 +266,8 @@ aiRouter.post('/write', async (req, res) => {
       },
       (t) => send('delta', { t }),
     );
-    send('done', { ms: result.ms, model });
+    // "length": the model hit the output limit, so the text stops early and mustn't replace the original.
+    send('done', { ms: result.ms, model, truncated: result.finish === 'length' });
   } catch (err) {
     send('error', { message: err instanceof Error ? err.message : String(err) });
   }

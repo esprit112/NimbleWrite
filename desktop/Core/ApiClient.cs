@@ -159,8 +159,11 @@ public sealed class ApiClient : IDisposable
     public Task<string> WriteAsync(string task, string text, string? context, Action<string> onText, CancellationToken ct) =>
         WriteAsync(new WriteRequest(task, text, context), onText, ct);
 
-    /// <summary>Stream any write task (rewrite, paraphrase, humanize, translate, custom instruction…). Fields left null aren't sent.</summary>
-    public async Task<string> WriteAsync(WriteRequest request, Action<string> onText, CancellationToken ct)
+    /// <summary>
+    /// Stream any write task (rewrite, paraphrase, humanize, translate, custom instruction…). Fields left null aren't sent.
+    /// <paramref name="onTruncated"/> is called if the model ran out of room, so the returned text stops early.
+    /// </summary>
+    public async Task<string> WriteAsync(WriteRequest request, Action<string> onText, CancellationToken ct, Action? onTruncated = null)
     {
         var body = request with
         {
@@ -190,6 +193,7 @@ public sealed class ApiClient : IDisposable
                 case "error":
                     throw new ApiException(doc.RootElement.TryGetProperty("message", out var m) ? m.GetString() ?? "The AI request failed." : "The AI request failed.", 502);
                 case "done":
+                    if (doc.RootElement.TryGetProperty("truncated", out var cut) && cut.ValueKind == JsonValueKind.True) onTruncated?.Invoke();
                     return sb.ToString();
             }
         }
