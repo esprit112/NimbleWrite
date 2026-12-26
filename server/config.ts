@@ -1,12 +1,14 @@
 // Server configuration. Secrets never leave the server: in development they come from .env; the installed Windows
-// app starts this server itself and passes the user's own NVIDIA key in its environment.
+// app starts this server itself and passes the user's own NVIDIA key in its environment; the installed Linux copy
+// keeps the key in a file of its own (NIMBLEWRITE_KEY_FILE), set from the editor's Settings.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as loadEnv } from 'dotenv';
+import { readKeyFile } from './keyFile';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** True when the installed Windows app started this server (NIMBLEWRITE_PACKAGED=1). */
+/** True for an installed copy (NIMBLEWRITE_PACKAGED=1): the Windows app or the Linux launcher started this server. */
 const packaged = process.env.NIMBLEWRITE_PACKAGED === '1';
 if (!packaged) loadEnv({ path: path.join(ROOT, '.env'), quiet: true });
 
@@ -29,5 +31,20 @@ export const config = {
   /** The built web editor, served on the API port. */
   distDir: dir(process.env.NIMBLEWRITE_WEB_DIR, path.join(ROOT, 'dist')),
   packaged,
+  /**
+   * Installed Linux copy: the NVIDIA key lives in this file and is added or changed in the editor's Settings. Empty
+   * for the Windows app (its desktop companion keeps the key) and in development (.env).
+   */
+  keyFile: packaged ? dir(process.env.NIMBLEWRITE_KEY_FILE, '') : '',
+  /** Exit after this many minutes with no requests (0 = never). The Linux launcher sets it; the editor sends a heartbeat. */
+  idleExitMinutes: Math.max(0, Math.floor(num(process.env.NIMBLEWRITE_IDLE_EXIT_MINUTES, 0))),
   version: '1.2.2',
 };
+
+// The key passed in the environment wins (the Windows app does that); otherwise an installed Linux copy reads its file.
+if (config.keyFile && !config.nim.apiKey) config.nim.apiKey = readKeyFile(config.keyFile);
+
+/**
+ * Where the user adds or changes their key: the Windows tray app, the editor's Settings (Linux), or .env (development).
+ */
+export const keySetup = (): 'desktop' | 'editor' | 'env' => (config.keyFile ? 'editor' : config.packaged ? 'desktop' : 'env');

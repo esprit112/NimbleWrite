@@ -285,8 +285,15 @@ export interface HealthResponse {
   searchConfigured: boolean;
   models: ModelSettings;
   version: string;
-  /** True for the installed Windows app (its server is started by the desktop companion). */
+  /** True for an installed copy: the Windows app (started by the desktop companion) or the Linux launcher. */
   packaged: boolean;
+  /**
+   * Where the NVIDIA key is added or changed: desktop = the Windows tray app, editor = Settings → NVIDIA API key
+   * (installed Linux copy), env = .env (development).
+   */
+  keySetup: 'desktop' | 'editor' | 'env';
+  /** Seconds between the editor's health checks; 0 = none. Set when the server exits after a quiet spell (Linux). */
+  heartbeatSeconds: number;
 }
 
 /** Result of testing an NVIDIA API key before the desktop app saves it. The key itself is never sent back. */

@@ -1,7 +1,7 @@
 // Typed client for the NimbleWrite API (all AI calls go through the server; the key never reaches the browser).
 import type {
   AiDetectResult, CheckOptions, CheckParagraph, CheckResponse, CitationMeta, ClaimToCite, Doc, DocSummary, FormattedCitation,
-  GraderResult, HealthResponse, InsightsResponse, PlagiarismResult, ReaderReactions, Settings, SynonymSense, ToneResult, TuneResult, WriteRequest,
+  GraderResult, HealthResponse, InsightsResponse, KeyTestResult, PlagiarismResult, ReaderReactions, Settings, SynonymSense, ToneResult, TuneResult, WriteRequest,
 } from '../shared/types';
 
 export class ApiError extends Error {
@@ -34,6 +34,9 @@ const post = <T>(path: string, body: unknown, signal?: AbortSignal) => req<T>(pa
 
 export const api = {
   health: () => req<HealthResponse>('/health'),
+  // Installed Linux copy only (health.keySetup === 'editor'): the server tests the key, then keeps it; it's never sent back.
+  saveKey: (key: string) => post<KeyTestResult>('/setup/key', { key }),
+  removeKey: () => req<void>('/setup/key', { method: 'DELETE' }),
   listDocs: (trash = false) => req<{ docs: DocSummary[] }>(`/docs${trash ? '?trash=1' : ''}`).then((r) => r.docs),
   getDoc: (id: string) => req<Doc>(`/docs/${id}`),
   createDoc: (body: Partial<Pick<Doc, 'title' | 'html' | 'text' | 'goals'>> = {}) => post<Doc>('/docs', body),

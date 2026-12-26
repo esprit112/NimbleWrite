@@ -6,11 +6,20 @@ An AI writing assistant that runs on **NVIDIA NIM** models. It checks your writi
 
 ![NimbleWrite editor: underlined suggestions, an inline correction card, and the Review suggestions sidebar with category tabs and Accept all](docs/editor.png)
 
-On Windows, the [desktop companion](#desktop-companion-windows) brings the same checks and every tool to the text box you're typing in, in any app.
+On Windows, the [desktop companion](#desktop-companion-windows) brings the same checks and every tool to the text box you're typing in, in any app. On Linux, the [Linux package](#linux-package) installs the editor.
 
 ## Download
 
 **[Download the Windows installer](https://github.com/esprit112/NimbleWrite/releases/latest)** (Windows 10/11, 64-bit). It installs the desktop companion and the editor, with everything they need included, and asks for your own NVIDIA API key on first run (you can create one at [build.nvidia.com](https://build.nvidia.com)). The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC": choose **More info → Run anyway**. Each release lists the installer's SHA-256 so you can check the download.
+
+**[Download the Linux package](https://github.com/esprit112/NimbleWrite/releases/latest)** (64-bit, glibc 2.28 or later, so most distributions since 2019): `NimbleWrite-1.2.2-linux-x64.tar.gz`, on the same release page. Unpack it and run the installer. Node.js is included, so there's nothing else to install first, and it doesn't need admin rights. Then open NimbleWrite from your app menu and add your NVIDIA key in **Settings → NVIDIA API key**. The desktop companion is Windows-only, so on Linux you get the editor, which opens in your browser. See [Linux package](#linux-package).
+
+```bash
+tar -xzf NimbleWrite-1.2.2-linux-x64.tar.gz
+./NimbleWrite-1.2.2-linux-x64/install.sh          # just for you; or: sudo ./NimbleWrite-1.2.2-linux-x64/install.sh --system
+```
+
+Each release lists the SHA-256 of both downloads (`sha256sum -c NimbleWrite-1.2.2-linux-x64.tar.gz.sha256` checks the Linux one).
 
 ## Quick start
 
@@ -179,9 +188,38 @@ The installed app runs its own server on port 4317. It keeps documents and setti
 
 On a development PC, the installed app and this repo share `%APPDATA%\NimbleWrite\desktop.json` and port 4317. Whichever server starts first serves both, so don't run the installed app and `npm run dev` at the same time.
 
+## Linux package
+
+The Linux download is a self-contained package, built with one command (this works on Windows too):
+
+```bash
+npm run package:linux    # about 30 s once Node.js is cached -> build/linux/NimbleWrite-<version>-linux-x64.tar.gz (+ .sha256)
+```
+
+Building needs Node 24+ and, the first time, an internet connection. `scripts/package-linux.mjs` (add `--arch arm64` for 64-bit ARM) does the following:
+
+1. Builds the web editor, including the bundle key check.
+2. Bundles the server into one file with esbuild, exactly as for Windows.
+3. Downloads the official Node.js build for Linux, of the same version as the Node running the build, from nodejs.org. It checks the download against nodejs.org's published SHA-256 and caches it in `build/cache`.
+4. Adds the launcher (`installer/linux/nimblewrite`), the installer (`installer/linux/install.sh`) and app-menu icons. The icons are taken from `desktop/nimblewrite.ico` and the editor's SVG favicon.
+5. Writes third-party notices: Node.js and every bundled npm package.
+6. Runs the same secret scan as the Windows build.
+7. Writes the `.tar.gz` itself with exact Unix permissions and a fixed timestamp, so building on Windows works and a rebuild of the same commit gives the same file.
+
+**What people get.** A 50 MB `.tar.gz` that unpacks to `install.sh`, a `README.txt` and `app/`. The installer works the same way on any distribution:
+
+- `./install.sh` installs for that person only, with no admin rights: into `~/.local/lib/nimblewrite`, with the `nimblewrite` command in `~/.local/bin` and an entry in the app menu.
+- `sudo ./install.sh --system` installs for everyone: into `/opt/nimblewrite`, with the command and the menu entry under `/usr/local`.
+- Upgrading means running a newer package's `install.sh`. It stops the running copy, swaps in the new one and keeps documents, settings and the key.
+- `nimblewrite --uninstall` removes it and asks whether to delete documents, settings and the key (the default keeps them; `--purge` and `--keep-data` answer the question in advance). An all-users copy is removed with `sudo /opt/nimblewrite/install.sh --uninstall --system`, which leaves everyone's own data alone.
+
+Opening NimbleWrite from the menu, or running `nimblewrite`, starts the bundled server on port 4317 if it isn't already running, then opens the editor in the default browser. `nimblewrite --status` shows whether it's running and has a key, and `nimblewrite --stop` stops it. The menu entry also has a **Stop NimbleWrite** action. With no desktop companion to own it, the server stops by itself once the editor has been closed for 20 minutes: an open editor checks in every minute, and `NIMBLEWRITE_IDLE_EXIT_MINUTES=0` keeps the server running. If another account on the same computer is already using port 4317, the launcher refuses to connect to it rather than show you their documents. Set `NIMBLEWRITE_PORT` to use another port.
+
+**Each person uses their own NVIDIA API key**, added in **Settings → NVIDIA API key** (this page only appears in the Linux copy). The server tests the key with NVIDIA before saving it to `~/.config/NimbleWrite/nvidia.key`, which only that person can read (mode 0600, in a 0700 folder). The key is never sent back to the browser or written to a log. A stray `NVIDIA_API_KEY` or `NODE_OPTIONS` in the environment is not passed to the server. Documents and settings are kept in `~/.local/share/NimbleWrite`, and the server log in `~/.local/state/NimbleWrite`. The `XDG_*` variables are respected.
+
 ## Security
 
-- In development the NVIDIA key lives only in `.env` on the server; in the installed app each person's own key is DPAPI-encrypted for their Windows account (see [Windows installer](#windows-installer)). It never reaches the browser bundle: `npm run build` runs `scripts/check-bundle.mjs`, which fails the build if the key, or anything shaped like an `nvapi-` key, appears in `dist/`.
+- In development the NVIDIA key lives only in `.env` on the server. In the installed Windows app, each person's own key is DPAPI-encrypted for their Windows account (see [Windows installer](#windows-installer)); in the Linux copy it's in a file only they can read (see [Linux package](#linux-package)). It never reaches the browser bundle: `npm run build` runs `scripts/check-bundle.mjs`, which fails the build if the key, or anything shaped like an `nvapi-` key, appears in `dist/`.
 - The API only accepts requests from `localhost` and `127.0.0.1` origins, so another website can't use your key through your browser. Requests must also be addressed to `localhost`/`127.0.0.1` (the `Host` header), which stops DNS-rebinding tricks where a website points its own domain at your PC.
 - Imported documents are sanitised (scripts, iframes and event handlers removed), and AI or citation HTML is rendered through DOMPurify.
 - Data is stored locally in `data/` as JSON files with atomic writes. `data/` and `.env` are git-ignored.
@@ -201,11 +239,13 @@ shared/   Types, text statistics, readability and score, local rules (dialects, 
 src/      React app: editor/ (TipTap, suggestion plugin, checker, panels), pages/ (home, settings)
 desktop/  Windows companion (C# WPF, .NET 10): Core/ (UI Automation engine, text model, API client, key store,
           server launcher), UI/ (overlay, badge, card, panel, tray, NVIDIA key window), tests/ (xunit)
-installer/ Inno Setup script (NimbleWrite.iss), wizard artwork and the script that draws it, Node.js licence
-scripts/  check-bundle.mjs (key leak guard for the web bundle), package-win.mjs (builds the Windows installer)
+installer/ Inno Setup script (NimbleWrite.iss), wizard artwork and the script that draws it, Node.js licence;
+          linux/ has the Linux launcher, install.sh and the package README
+scripts/  check-bundle.mjs (key leak guard for the web bundle), package-win.mjs and package-linux.mjs (build the
+          installers), lib/ (shared packaging steps and the tar writer)
 tests/    vitest unit tests
 ```
 
 ## License
 
-[MIT](LICENSE). The Windows installer also ships the .NET runtime and Node.js, with their licences and a list of every bundled package in `THIRD-PARTY-NOTICES.txt`, generated when the installer is built.
+[MIT](LICENSE). The Windows installer also ships the .NET runtime and Node.js, and the Linux package ships Node.js. Their licences and a list of every bundled package are in `THIRD-PARTY-NOTICES.txt`, generated when each package is built.

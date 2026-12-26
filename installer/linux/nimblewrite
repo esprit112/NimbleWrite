@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# NimbleWrite for Linux: starts the local NimbleWrite server if it isn't running, then opens the editor in your browser.
+#
+#   nimblewrite               start (if needed) and open the editor
+#   nimblewrite --no-browser  start (if needed) and print the address
+#   nimblewrite --status      is it running, and is a key saved?
+#   nimblewrite --stop        stop the server
+#   nimblewrite --uninstall   remove NimbleWrite (asks before deleting your documents)
+#   nimblewrite --version
+#
+# Your documents and settings live in ~/.local/share/NimbleWrite, the NVIDIA key in ~/.config/NimbleWrite/nvidia.key
+# (readable only by you) and the server log in ~/.local/state/NimbleWrite. The server only listens on 127.0.0.1 and
+# stops by itself 20 minutes after the editor is closed (NIMBLEWRITE_IDLE_EXIT_MINUTES; 0 keeps it running).
+set -euo pipefail
+
+APP_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+NODE="$APP_DIR/server/node"
+BUNDLE="$APP_DIR/server/nimblewrite-server.mjs"
+PORT="${NIMBLEWRITE_PORT:-4317}"
+URL="http://localhost:$PORT"
+IDLE_MINUTES="${NIMBLEWRITE_IDLE_EXIT_MINUTES:-20}"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/NimbleWrite"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/NimbleWrite/data"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/NimbleWrite"
+KEY_FILE="$CONFIG_DIR/nvidia.key"
+LOG="$STATE_DIR/server.log"
+PID_FILE="$STATE_DIR/server.pid"
+
+say() { printf '%s\n' "$*"; }
+
+# Errors also go to a desktop notification: started from the app menu, nobody sees the terminal.
+fail() {
+  printf 'NimbleWrite: %s\n' "$*" >&2
+  if [[ ! -t 2 ]] && command -v notify-send >/dev/null 2>&1; then
+    notify-send --app-name=NimbleWrite --icon=nimblewrite 'NimbleWrite' "$*" >/dev/null 2>&1 || true
+  fi
+  exit 1
+}
+
+# Prints "<version> <keySetup> <nimConfigured>" when a NimbleWrite server answers on $PORT.
+probe() {
+  env -u NODE_OPTIONS "$NODE" --no-warnings -e '
+    fetch(process.argv[1] + "/api/health", { signal: AbortSignal.timeout(1500) })
+      .then((r) => r.json())
+      .then((j) => { if (!j.ok) process.exit(1); console.log(`${j.version} ${j.keySetup} ${j.nimConfigured}`); })
+      .catch(() => process.exit(1));' "$URL" 2>/dev/null
+}
+
+# The uid of whoever is listening on 127.0.0.1:$PORT, from the kernel's socket table (no extra tools needed).
+port_owner() {
+  local hex
+  hex="$(printf '%04X' "$PORT")"
+  awk -v p="$hex" 'FNR > 1 { split($2, a, ":"); if (a[2] == p && $4 == "0A") { print $8; exit } }' /proc/net/tcp /proc/net/tcp6 2>/dev/null || true
+}
+
+# The pid of this user's running server, if the pid file still points at one.
+running_pid() {
+  [[ -f "$PID_FILE" ]] || return 1
+  local pid
+  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q 'nimblewrite-server\.mjs' || return 1
+  printf '%s\n' "$pid"
+}
+
+open_browser() {
+  local opener
+  for opener in xdg-open gio sensible-browser x-www-browser; do
+    if command -v "$opener" >/dev/null 2>&1; then
+      if [[ "$opener" == gio ]]; then
+        gio open "$URL" >/dev/null 2>&1 &
+      else
+        "$opener" "$URL" >/dev/null 2>&1 &
+      fi
+      disown 2>/dev/null || true
+      return 0
+    fi
+  done
+  say "Open $URL in your browser."
+}
+
+start_server() {
+  mkdir -p "$DATA_DIR" "$STATE_DIR" "$CONFIG_DIR"
+  chmod 700 "$CONFIG_DIR" "$STATE_DIR" 2>/dev/null || true
+  if [[ -f "$LOG" ]] && (( $(stat -c %s "$LOG" 2>/dev/null || echo 0) > 524288 )); then mv -f "$LOG" "$STATE_DIR/server.old.log"; fi
+  printf '%s starting NimbleWrite %s on port %s\n' "$(date '+%F %T')" "$(version)" "$PORT" >>"$LOG"
+  local detach=()
+  command -v setsid >/dev/null 2>&1 && detach=(setsid)
+  # Only the key saved in NimbleWrite counts: a stray NVIDIA_API_KEY or NODE_OPTIONS in your environment isn't passed on.
+  (
+    cd "$APP_DIR/server"
+    exec env -u NODE_OPTIONS -u NVIDIA_API_KEY -u NIMBLEWRITE_PARENT_PID \
+      NIMBLEWRITE_PACKAGED=1 NIMBLEWRITE_DATA_DIR="$DATA_DIR" NIMBLEWRITE_WEB_DIR="$APP_DIR/web" \
+      NIMBLEWRITE_KEY_FILE="$KEY_FILE" NIMBLEWRITE_IDLE_EXIT_MINUTES="$IDLE_MINUTES" PORT="$PORT" NODE_ENV=production \
+      "${detach[@]}" "$NODE" "$BUNDLE" >>"$LOG" 2>&1 </dev/null
+  ) &
+  local pid=$!
+  printf '%s\n' "$pid" >"$PID_FILE"
+  local i
+  for ((i = 0; i < 60; i++)); do
+    if probe >/dev/null; then return 0; fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$PID_FILE"
+      fail "the server stopped while starting: $(tail -n 1 "$LOG" 2>/dev/null)"
+    fi
+    sleep 0.25
+  done
+  fail "the server didn't answer within 15 seconds (see $LOG)."
+}
+
+ensure_running() {
+  [[ -x "$NODE" && -f "$BUNDLE" ]] || fail "this copy is incomplete ($APP_DIR). Reinstall NimbleWrite."
+  local owner
+  owner="$(port_owner)"
+  if [[ -n "$owner" ]]; then
+    # Something already listens on the port: use it only if it's this user's own NimbleWrite.
+    [[ "$owner" == "$(id -u)" ]] || fail "port $PORT is in use by another account on this computer. Set NIMBLEWRITE_PORT to a free port, for example NIMBLEWRITE_PORT=4318 nimblewrite."
+    probe >/dev/null || fail "port $PORT is in use by another program. Close it, or set NIMBLEWRITE_PORT to a free port."
+    return 0
+  fi
+  start_server
+}
+
+stop_server() {
+  local pid
+  if ! pid="$(running_pid)"; then
+    rm -f "$PID_FILE"
+    say "NimbleWrite isn't running."
+    return 0
+  fi
+  kill "$pid" 2>/dev/null || true
+  local i
+  for ((i = 0; i < 20; i++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.25
+  done
+  kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
+  rm -f "$PID_FILE"
+  say "NimbleWrite stopped."
+}
+
+version() {
+  if [[ -f "$APP_DIR/VERSION" ]]; then cut -d' ' -f2 "$APP_DIR/VERSION"; else echo unknown; fi
+}
+
+status() {
+  local info
+  if info="$(probe)"; then
+    read -r v setup configured <<<"$info"
+    say "NimbleWrite $v is running at $URL (pid $(running_pid || echo '?'))."
+    if [[ "$configured" == true ]]; then say "NVIDIA API key: saved."; else say "NVIDIA API key: not set. Add it in Settings → NVIDIA API key."; fi
+  else
+    say "NimbleWrite $(version) is installed in $APP_DIR and isn't running."
+  fi
+}
+
+uninstall() {
+  [[ -f "$APP_DIR/install.sh" ]] || fail "can't find the uninstaller ($APP_DIR/install.sh)."
+  # Run a copy: the uninstaller deletes the folder it lives in.
+  local copy
+  copy="$(mktemp "${TMPDIR:-/tmp}/nimblewrite-uninstall.XXXXXX")"
+  cp "$APP_DIR/install.sh" "$copy"
+  chmod 700 "$copy"
+  exec bash "$copy" --uninstall --prefix "$APP_DIR" --remove-self "$@"
+}
+
+main() {
+  case "${1:-}" in
+    '' | --open) ensure_running && open_browser ;;
+    --no-browser) ensure_running && say "NimbleWrite is running at $URL" ;;
+    --stop) stop_server ;;
+    --status) status ;;
+    --uninstall) shift; uninstall "$@" ;;
+    --version | -v) say "NimbleWrite $(version)" ;;
+    --help | -h) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+    *) fail "unknown option $1 (try --help)" ;;
+  esac
+}
+
+main "$@"
+exit

@@ -1,5 +1,5 @@
 // App shell: loads settings + server health, applies the theme and routes between pages.
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { HealthResponse } from '../shared/types';
 import { api } from './api';
 import { useRoute } from './router';
@@ -37,10 +37,20 @@ export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   useTheme(settings?.theme);
 
+  const refreshHealth = useCallback(() => api.health().then(setHealth).catch(() => undefined), []);
+
   useEffect(() => {
     void load();
     api.health().then(setHealth).catch(() => setHealth(null));
   }, [load]);
+
+  // The installed Linux copy's server stops once nothing has used it for a while, so an open editor checks in.
+  const heartbeat = health?.heartbeatSeconds ?? 0;
+  useEffect(() => {
+    if (heartbeat <= 0) return;
+    const timer = window.setInterval(() => void refreshHealth(), heartbeat * 1000);
+    return () => window.clearInterval(timer);
+  }, [heartbeat, refreshHealth]);
 
   if (!settings) {
     return (
@@ -49,7 +59,7 @@ export default function App() {
         {error ? (
           <>
             <p className="max-w-md text-sm text-slate-600 dark:text-slate-400">{error}</p>
-            <p className="max-w-md text-xs text-slate-400">Make sure NimbleWrite is running (look for its icon in the notification area), then retry. Developing NimbleWrite? Start the API with <code>npm run dev</code>.</p>
+            <p className="max-w-md text-xs text-slate-400">Make sure NimbleWrite is running (on Windows, look for its icon in the notification area; on Linux, open NimbleWrite from your app menu again), then retry. Developing NimbleWrite? Start the API with <code>npm run dev</code>.</p>
             <Button variant="primary" onClick={() => void load()}>Retry</Button>
           </>
         ) : (
@@ -63,7 +73,7 @@ export default function App() {
   return (
     <>
       <Suspense fallback={pageLoading}>
-        {route.name === 'doc' ? <EditorPage id={route.id} health={health} /> : route.name === 'settings' ? <SettingsPage /> : <HomePage trash={route.trash} health={health} />}
+        {route.name === 'doc' ? <EditorPage id={route.id} health={health} /> : route.name === 'settings' ? <SettingsPage health={health} onHealthChange={refreshHealth} /> : <HomePage trash={route.trash} health={health} />}
       </Suspense>
       <Toaster />
     </>

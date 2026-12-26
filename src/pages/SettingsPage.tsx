@@ -1,8 +1,8 @@
 // Settings: language, suggestions, default goals, personal dictionary, style guide, snippets,
-// NVIDIA NIM model choice (with a live test) and appearance.
+// NVIDIA NIM model choice (with a live test), the NVIDIA API key (installed Linux copy only) and appearance.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft, BookA, Cpu, Keyboard, Monitor, Moon, Palette, Plus, Ruler, Search, SpellCheck, Sun, Target, Trash2, X } from 'lucide-react';
-import type { Category, ModelSettings, Settings, Snippet, StyleRule } from '../../shared/types';
+import { ArrowLeft, BookA, Cpu, Keyboard, KeyRound, Monitor, Moon, Palette, Plus, Ruler, Search, SpellCheck, Sun, Target, Trash2, X } from 'lucide-react';
+import type { Category, HealthResponse, KeyTestResult, ModelSettings, Settings, Snippet, StyleRule } from '../../shared/types';
 import { CATEGORIES, DIALECTS } from '../../shared/types';
 import { CATEGORY_META, categoryForType, titleForType } from '../../shared/meta';
 import { MAX_INSTRUCTIONS } from '../../shared/tune';
@@ -20,6 +20,7 @@ const SECTIONS = [
   { id: 'style', label: 'Style guide', icon: Ruler },
   { id: 'snippets', label: 'Snippets', icon: Keyboard },
   { id: 'models', label: 'AI models', icon: Cpu },
+  { id: 'key', label: 'NVIDIA API key', icon: KeyRound },
   { id: 'appearance', label: 'Appearance', icon: Palette },
 ] as const;
 
@@ -28,13 +29,15 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 type SectionId = (typeof SECTIONS)[number]['id'];
 const isSection = (id: string | undefined): id is SectionId => SECTIONS.some((s) => s.id === id);
 
-export function SettingsPage() {
+export function SettingsPage({ health, onHealthChange }: { health: HealthResponse | null; onHealthChange: () => Promise<void> }) {
   const settings = useSettings((s) => s.settings);
   const update = useSettings((s) => s.update);
   // The section lives in the address (#/settings/models), so the desktop app can link straight to it.
   const route = useRoute();
   const wanted = route.name === 'settings' ? route.section : undefined;
-  const section: SectionId = isSection(wanted) ? wanted : 'language';
+  // Only the installed Linux copy keeps its key in the editor; Windows has the tray app and development has .env.
+  const sections = SECTIONS.filter((s) => s.id !== 'key' || health?.keySetup === 'editor');
+  const section: SectionId = isSection(wanted) && sections.some((s) => s.id === wanted) ? wanted : 'language';
   const setSection = (id: SectionId) => navigate(`/settings/${id}`);
   if (!settings) return <div className="flex h-full items-center justify-center"><Spinner className="size-6" /></div>;
   return (
@@ -46,7 +49,7 @@ export function SettingsPage() {
       </header>
       <div className="flex min-h-0 flex-1">
         <nav className="hidden w-56 shrink-0 space-y-1 border-r border-slate-200 p-3 sm:block dark:border-slate-800">
-          {SECTIONS.map((s) => (
+          {sections.map((s) => (
             <button
               key={s.id}
               onClick={() => setSection(s.id)}
@@ -59,7 +62,7 @@ export function SettingsPage() {
         <main className="nw-scroll min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-3xl px-5 py-6 sm:px-8">
             <select value={section} onChange={(e) => setSection(e.target.value as SectionId)} className={cx(inputClass, 'mb-5 sm:hidden')}>
-              {SECTIONS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+              {sections.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
             </select>
             {section === 'language' && <LanguageSection settings={settings} update={update} />}
             {section === 'suggestions' && <SuggestionsSection settings={settings} update={update} />}
@@ -67,6 +70,7 @@ export function SettingsPage() {
             {section === 'style' && <StyleSection settings={settings} update={update} />}
             {section === 'snippets' && <SnippetsSection settings={settings} update={update} />}
             {section === 'models' && <ModelsSection settings={settings} update={update} />}
+            {section === 'key' && <KeySection configured={!!health?.nimConfigured} onChange={onHealthChange} />}
             {section === 'appearance' && <AppearanceSection settings={settings} update={update} />}
           </div>
         </main>
@@ -367,6 +371,81 @@ function ModelPicker({ label, hint, value, recommended, all, onChange, onTest, t
       </div>
       {test?.result && <p className={cx('mt-1.5 text-xs', test.ok ? 'text-brand-700 dark:text-brand-300' : 'text-red-600')}>{test.ok ? '✓ ' : '✕ '}{test.result}</p>}
     </div>
+  );
+}
+
+function KeySection({ configured, onChange }: { configured: boolean; onChange: () => Promise<void> }) {
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState<'save' | 'remove' | null>(null);
+  const [result, setResult] = useState<KeyTestResult | null>(null);
+  const save = async () => {
+    setBusy('save');
+    setResult(null);
+    try {
+      const r = await api.saveKey(key);
+      setResult(r);
+      if (r.ok) {
+        setKey('');
+        await onChange();
+        toast('NVIDIA API key saved', 'success');
+      }
+    } catch (e) {
+      setResult({ ok: false, reason: 'error', message: (e as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const remove = async () => {
+    if (!window.confirm('Remove your NVIDIA API key from this computer? AI suggestions stop until you add a key again.')) return;
+    setBusy('remove');
+    setResult(null);
+    try {
+      await api.removeKey();
+      await onChange();
+      toast('NVIDIA API key removed', 'success');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Card
+      title="NVIDIA API key"
+      description={
+        <>
+          NimbleWrite's AI runs on your own NVIDIA key. Create one for free at{' '}
+          <a href="https://build.nvidia.com/" target="_blank" rel="noreferrer" className="text-brand-700 underline dark:text-brand-300">build.nvidia.com</a>, then paste it here.
+          It's tested with NVIDIA, then saved on this computer in a file only your account can read. It's never shown again or sent to the browser.
+        </>
+      }
+    >
+      <div className="mb-3 flex items-center gap-2 text-sm">
+        <span className={cx('size-2 rounded-full', configured ? 'bg-nv' : 'bg-red-500')} />
+        {configured ? 'A key is saved and in use.' : 'No key yet: AI suggestions are off. Instant local checks still work.'}
+      </div>
+      <form
+        className="flex flex-wrap gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (key.trim()) void save();
+        }}
+      >
+        <input
+          type="password"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder={configured ? 'Paste a new key to replace it' : 'nvapi-…'}
+          autoComplete="off"
+          spellCheck={false}
+          aria-label="NVIDIA API key"
+          className={cx(inputClass, 'max-w-md flex-1 font-mono text-[13px]')}
+        />
+        <Button type="submit" variant="primary" loading={busy === 'save'} disabled={!key.trim() || busy !== null}>{configured ? 'Replace key' : 'Save key'}</Button>
+        {configured && <Button type="button" onClick={() => void remove()} loading={busy === 'remove'} disabled={busy !== null}>Remove</Button>}
+      </form>
+      {result?.message && <p className={cx('mt-2 text-xs', result.ok ? 'text-brand-700 dark:text-brand-300' : 'text-red-600')}>{result.ok ? '✓ ' : '✕ '}{result.message}</p>}
+    </Card>
   );
 }
 

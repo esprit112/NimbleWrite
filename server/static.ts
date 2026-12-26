@@ -26,7 +26,9 @@ export function serveWebApp(app: Express, distDir: string): boolean {
   app.use((req, res, next) => {
     if (req.method !== 'GET') return next();
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(indexHtml);
+    // Named relative to its folder: given a whole path, sendFile refuses one that runs through a hidden folder,
+    // and the Linux copy lives in ~/.local/lib/nimblewrite.
+    res.sendFile('index.html', { root: distDir });
   });
   return true;
 }

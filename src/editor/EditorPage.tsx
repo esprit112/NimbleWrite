@@ -600,7 +600,12 @@ function DocumentEditor({ initial, settings, health }: { initial: Doc; settings:
 
       {health && !health.nimConfigured && (
         <div className="nw-chrome border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-          {health.packaged ? (
+          {health.keySetup === 'editor' ? (
+            <>
+              AI checks are off until you add your NVIDIA API key in{' '}
+              <button className="font-semibold underline underline-offset-2" onClick={() => navigate('/settings/key')}>Settings → NVIDIA API key</button>. Instant local checks still work.
+            </>
+          ) : health.packaged ? (
             <>
               AI checks are off until you add your NVIDIA API key: click the NimbleWrite icon in the notification area and choose <strong>Connect to NVIDIA…</strong> Instant local checks still work.
             </>

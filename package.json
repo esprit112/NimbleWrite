@@ -11,6 +11,7 @@
     "dev:web": "vite",
     "build": "vite build && node scripts/check-bundle.mjs",
     "package:win": "node scripts/package-win.mjs",
+    "package:linux": "node scripts/package-linux.mjs",
     "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",

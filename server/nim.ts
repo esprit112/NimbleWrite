@@ -1,6 +1,6 @@
 // NVIDIA NIM client (OpenAI-compatible chat completions) with a concurrency limit, retries,
 // reasoning ("thinking") switched off for interactive use, tolerant JSON and SSE streaming.
-import { config } from './config';
+import { config, keySetup } from './config';
 import { parseLooseJson, stripThinking } from './json';
 import type { KeyTestResult } from '../shared/types';
 
@@ -64,8 +64,17 @@ function buildBody(o: ChatOptions, stream: boolean): Record<string, unknown> {
   return body;
 }
 
-/** Where the user fixes their key: the tray icon for the installed app, .env in development. */
-const keyFix = () => (config.packaged ? 'paste it into NimbleWrite (tray icon → NVIDIA API key…)' : 'update NVIDIA_API_KEY in .env');
+/** Where the user fixes their key: the tray icon on Windows, the editor's Settings on Linux, .env in development. */
+const keyFix = () => {
+  const where = keySetup();
+  if (where === 'editor') return 'paste it into Settings → NVIDIA API key';
+  return where === 'desktop' ? 'paste it into NimbleWrite (tray icon → NVIDIA API key…)' : 'update NVIDIA_API_KEY in .env';
+};
+
+/** Model lists depend on the key, so a new key must not see the old key's list. */
+export function forgetModelList(): void {
+  modelCache = null;
+}
 
 function friendlyError(status: number, model: string, detail: string): NimError {
   if (status === 401 || status === 403) {
@@ -79,9 +88,11 @@ function friendlyError(status: number, model: string, detail: string): NimError 
 async function request(o: ChatOptions, stream: boolean): Promise<{ res: Response; release: () => void }> {
   if (!config.nim.apiKey) {
     throw new NimError(
-      config.packaged
-        ? 'AI features need your NVIDIA API key. Add it from the NimbleWrite tray icon (Connect to NVIDIA…).'
-        : 'NVIDIA_API_KEY is not set. Add it to .env and restart NimbleWrite.',
+      keySetup() === 'editor'
+        ? 'AI features need your NVIDIA API key. Add it in Settings → NVIDIA API key.'
+        : config.packaged
+          ? 'AI features need your NVIDIA API key. Add it from the NimbleWrite tray icon (Connect to NVIDIA…).'
+          : 'NVIDIA_API_KEY is not set. Add it to .env and restart NimbleWrite.',
       503,
     );
   }

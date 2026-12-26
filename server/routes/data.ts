@@ -10,8 +10,9 @@ import { ISSUE_TYPES } from '../../shared/meta';
 import { applyTuneChanges, MAX_INSTRUCTIONS } from '../../shared/tune';
 import { computeStats, overallScore, readabilityLabel } from '../../shared/text';
 import type { CitationMeta, CitationStyle, HealthResponse, InsightsResponse, KeyTestResult } from '../../shared/types';
-import { config } from '../config';
-import { chat, listChatModels, testApiKey } from '../nim';
+import { config, keySetup } from '../config';
+import { removeKeyFile, writeKeyFile } from '../keyFile';
+import { chat, forgetModelList, listChatModels, testApiKey } from '../nim';
 import {
   allLiveDocs, createDoc, DocConflictError, deleteDocForever, getDoc, getSettings, listDocs, recentStats, recordAccepted, restoreDoc, saveSettings, trashDoc, updateDoc,
 } from '../store';
@@ -39,23 +40,59 @@ dataRouter.get('/health', async (_req, res) => {
     models: s.models,
     version: config.version,
     packaged: config.packaged,
+    keySetup: keySetup(),
+    heartbeatSeconds: config.idleExitMinutes > 0 ? 60 : 0,
   };
   res.json(body);
 });
 
 const KeyBody = z.object({ key: z.string().max(1000) });
 
-/** Check an NVIDIA API key before the desktop app saves it. The key is used for one request and never kept here. */
-dataRouter.post('/setup/test-key', async (req, res) => {
-  const parsed = KeyBody.safeParse(req.body ?? {});
+/** The key from a request body, or null (with the reply already sent) when it isn't shaped like a key. */
+function keyFromBody(body: unknown, res: express.Response): string | null {
+  const parsed = KeyBody.safeParse(body ?? {});
   const key = parsed.success ? parsed.data.key.trim() : '';
   if (key.length < 8 || key.length > 300 || /\s/.test(key)) {
-    const body: KeyTestResult = { ok: false, reason: 'invalid', message: "That doesn't look like an NVIDIA API key. Keys from build.nvidia.com start with nvapi-." };
-    res.json(body);
-    return;
+    const reply: KeyTestResult = { ok: false, reason: 'invalid', message: "That doesn't look like an NVIDIA API key. Keys from build.nvidia.com start with nvapi-." };
+    res.json(reply);
+    return null;
   }
+  return key;
+}
+
+/** Check an NVIDIA API key before the desktop app saves it. The key is used for one request and never kept here. */
+dataRouter.post('/setup/test-key', async (req, res) => {
+  const key = keyFromBody(req.body, res);
+  if (key === null) return;
   const settings = await getSettings();
   res.json(await testApiKey(key, settings.models.check));
+});
+
+// Installed Linux copy only: the editor's Settings adds, changes or removes the key. The key is tested with NVIDIA
+// first, saved to a file only this user can read, and never sent back. Elsewhere these routes don't exist.
+const keyInEditor: express.RequestHandler = (_req, res, next) => {
+  if (keySetup() === 'editor') next();
+  else res.status(404).json({ error: 'Not found' });
+};
+
+dataRouter.post('/setup/key', keyInEditor, async (req, res) => {
+  const key = keyFromBody(req.body, res);
+  if (key === null) return;
+  const settings = await getSettings();
+  const result = await testApiKey(key, settings.models.check);
+  if (result.ok) {
+    writeKeyFile(config.keyFile, key);
+    config.nim.apiKey = key;
+    forgetModelList();
+  }
+  res.json(result);
+});
+
+dataRouter.delete('/setup/key', keyInEditor, (_req, res) => {
+  removeKeyFile(config.keyFile);
+  config.nim.apiKey = '';
+  forgetModelList();
+  res.status(204).end();
 });
 
 // ---------- documents ----------

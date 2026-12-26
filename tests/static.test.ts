@@ -8,13 +8,16 @@ import { serveWebApp } from '../server/static';
 
 // The built web app: hashed files under /assets never change, so browsers keep them; index.html always revalidates.
 describe('serving the built web app', () => {
+  let tmp: string;
   let dir: string;
   let server: Server;
   let base: string;
 
   beforeAll(async () => {
-    dir = mkdtempSync(path.join(tmpdir(), 'nw-dist-'));
-    mkdirSync(path.join(dir, 'assets'));
+    // Inside a hidden folder, as in the Linux copy (~/.local/lib/nimblewrite/web): the page must still be served.
+    tmp = mkdtempSync(path.join(tmpdir(), 'nw-dist-'));
+    dir = path.join(tmp, '.local', 'lib', 'nimblewrite', 'web');
+    mkdirSync(path.join(dir, 'assets'), { recursive: true });
     writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>NimbleWrite</title>');
     writeFileSync(path.join(dir, 'assets', 'index-Ab12Cd34.js'), 'console.log(1)');
     writeFileSync(path.join(dir, 'favicon.svg'), '<svg/>');
@@ -29,7 +32,7 @@ describe('serving the built web app', () => {
 
   afterAll(() => {
     server?.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true });
   });
 
   it('lets browsers keep hashed assets for a year', async () => {

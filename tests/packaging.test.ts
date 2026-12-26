@@ -62,6 +62,7 @@ describe('server config for the installed app', () => {
     expect(/#define AppVersion "([^"]+)"/.exec(read('installer/NimbleWrite.iss'))?.[1]).toBe(v);
     expect(/<assemblyIdentity version="([^"]+)"/.exec(read('desktop/app.manifest'))?.[1]).toBe(`${v}.0`);
     expect(/NimbleWrite-Setup-([\d.]+)\.exe/.exec(read('README.md'))?.[1]).toBe(v);
+    expect(/NimbleWrite-([\d.]+)-linux-x64\.tar\.gz/.exec(read('README.md'))?.[1]).toBe(v);
   });
 });
 
